@@ -30,3 +30,11 @@ Abre la carpeta, deja que sincronice Gradle y ejecuta **Build > Build APK(s)**.
 
 Activa "Panel sobre pantalla bloqueada", concede el permiso de pantalla completa y usa
 "Probar panel en 10 s". Si el panel aparece, ese camino evita la restriccion de EMUI.
+
+## Version 2: novedades
+
+- La notificacion solo aparece con el telefono bloqueado (opcion para mostrarla tambien desbloqueado).
+- Botones de me gusta / no me gusta tomados de las acciones de la sesion de YouTube Music.
+- Barra de progreso en la notificacion y botones de adelantar / retroceder 10 s al expandirla.
+- El panel sobre el bloqueo incluye un slider real para buscar en la cancion.
+- Icono propio: reemplaza `app/src/main/res/drawable-nodpi/icoyt.png` por tu `icoyt.png` (recomendado 512x512).

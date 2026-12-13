@@ -7,10 +7,14 @@
     <queries>
         <package android:name="com.google.android.apps.youtube.music" />
         <package android:name="app.revanced.android.apps.youtube.music" />
+        <package android:name="com.google.android.youtube" />
+        <package android:name="app.revanced.android.youtube" />
     </queries>
 
     <application
         android:allowBackup="false"
+        android:icon="@drawable/icoyt"
+        android:roundIcon="@drawable/icoyt"
         android:label="YT Lock Controls"
         android:theme="@android:style/Theme.Material.NoActionBar">
 

@@ -21,6 +21,7 @@ import android.widget.Toast
 class MainActivity : Activity() {
 
     private lateinit var status: TextView
+    private lateinit var actionsInfo: TextView
     private val prefs by lazy { getSharedPreferences("prefs", MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -41,6 +42,12 @@ class MainActivity : Activity() {
             setPadding(0, dp(12), 0, dp(12))
         }
         col.addView(status)
+
+        actionsInfo = TextView(this).apply {
+            textSize = 12f
+            setPadding(0, 0, 0, dp(12))
+        }
+        col.addView(actionsInfo)
 
         col.addView(button("1. Dar acceso a notificaciones") {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
@@ -64,6 +71,7 @@ class MainActivity : Activity() {
         col.addView(switch("Controlar cualquier app de musica (no solo YT Music)", "any"))
         col.addView(switch("Panel sobre pantalla bloqueada (experimental)", "panel"))
         col.addView(switch("Usar estilo multimedia del sistema (botones solo al expandir)", "mediastyle"))
+        col.addView(switch("Mostrar tambien con el telefono desbloqueado (barra de notificaciones)", "showUnlocked"))
 
         col.addView(button("Permiso de pantalla completa (Android 14)") {
             if (Build.VERSION.SDK_INT >= 34) {
@@ -111,6 +119,10 @@ class MainActivity : Activity() {
             append("Servicio conectado: ").append(if (running) "SI" else "NO").append('\n')
             append("Sesion de musica detectada: ").append(if (session) "SI" else "NO")
         }
+
+        val info = MediaListenerService.instance?.customActionsInfo().orEmpty()
+        actionsInfo.text = "Acciones personalizadas de la sesion (like/dislike):\n" +
+            if (info.isEmpty()) "(ninguna detectada; abre la app con musica sonando)" else info
     }
 
     private fun button(label: String, onClick: () -> Unit): Button =
