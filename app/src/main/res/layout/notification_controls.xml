@@ -103,6 +103,7 @@
         style="@android:style/Widget.Material.ProgressBar.Horizontal"
         android:layout_width="match_parent"
         android:layout_height="3dp"
+        android:progressDrawable="@drawable/progress_red"
         android:max="1000"
         android:progress="0" />
 </LinearLayout>

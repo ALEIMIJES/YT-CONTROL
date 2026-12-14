@@ -10,10 +10,11 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.view.View
 import android.widget.Button
-import android.widget.RadioButton
-import android.widget.RadioGroup
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
@@ -24,6 +25,7 @@ class MainActivity : Activity() {
 
     private lateinit var status: TextView
     private lateinit var actionsInfo: TextView
+    private lateinit var logView: TextView
     private val prefs by lazy { getSharedPreferences("prefs", MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -70,25 +72,6 @@ class MainActivity : Activity() {
             status.postDelayed({ updateStatus() }, 1500)
         })
 
-        col.addView(section("Vista"))
-        val group = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
-        val rReg = RadioButton(this).apply {
-            id = View.generateViewId()
-            text = "Regular: notificacion compacta en el bloqueo"
-        }
-        val rDyn = RadioButton(this).apply {
-            id = View.generateViewId()
-            text = "Dinamica: portada grande y colores de la cancion (toca la notificacion para abrirla)"
-        }
-        group.addView(rReg)
-        group.addView(rDyn)
-        if (prefs.getString("view", "regular") == "dynamic") rDyn.isChecked = true else rReg.isChecked = true
-        group.setOnCheckedChangeListener { _, checkedId ->
-            prefs.edit().putString("view", if (checkedId == rDyn.id) "dynamic" else "regular").apply()
-            MediaListenerService.instance?.refreshNow()
-        }
-        col.addView(group)
-
         col.addView(section("Controles"))
         col.addView(switch("Mostrar slider / barra de progreso y saltos de 10 s", "showSlider", true))
         col.addView(switch("Mostrar botones de me gusta y no me gusta", "showLike", true))
@@ -122,6 +105,20 @@ class MainActivity : Activity() {
             }
         })
 
+        col.addView(section("Diagnostico"))
+        logView = TextView(this).apply {
+            textSize = 10f
+            typeface = android.graphics.Typeface.MONOSPACE
+            setTextIsSelectable(true)
+        }
+        col.addView(button("Actualizar registro") { logView.text = MediaListenerService.logText() })
+        col.addView(button("Copiar registro") {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("registro", MediaListenerService.logText()))
+            Toast.makeText(this, "Copiado", Toast.LENGTH_SHORT).show()
+        })
+        col.addView(logView)
+
         setContentView(ScrollView(this).apply { addView(col) })
     }
 
@@ -147,6 +144,7 @@ class MainActivity : Activity() {
             append("Sesion de musica detectada: ").append(if (session) "SI" else "NO")
         }
 
+        logView.text = MediaListenerService.logText()
         val info = MediaListenerService.instance?.customActionsInfo().orEmpty()
         actionsInfo.text = "Acciones personalizadas de la sesion (like/dislike):\n" +
             if (info.isEmpty()) "(ninguna detectada; abre la app con musica sonando)" else info

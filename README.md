@@ -54,3 +54,12 @@ Activa "Panel sobre pantalla bloqueada", concede el permiso de pantalla completa
   tarjeta translucida con titulo, barra de progreso (tiempo transcurrido y restante) y controles.
 - Titulo, artista y portada tambien se toman de la notificacion multimedia de la app (YouTube Music), que se
   actualiza siempre al cambiar de pista; la lectura se repite cada 2 s mientras suena con la pantalla encendida.
+
+## v5
+- Se elimino la vista "Dinamica".
+- Actualizacion de pista por contenido (ya no se queda pegada con canciones anteriores); id de notificacion alterno al cambiar de cancion.
+- El control se publica al apagar la pantalla, asi aparece al instante al encender.
+- Slider de progreso en rojo.
+- Firma fija (`app/ytlock.keystore`) y versionCode automatico: las APK nuevas se instalan como actualizacion
+  (la primera vez de esta version hay que desinstalar la anterior, una sola vez).
+- Seccion "Diagnostico" en la app con registro copiable.
