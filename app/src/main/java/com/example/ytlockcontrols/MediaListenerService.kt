@@ -34,12 +34,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/**
- * Se conecta a las sesiones multimedia (YouTube Music / YouTube) y publica
- * una notificacion propia con controles. Por defecto solo se muestra con el
- * telefono bloqueado (o con la pantalla apagada, para que ya este lista al encender),
- * y se mantiene mientras la app de origen conserve su notificacion multimedia.
- */
 class MediaListenerService : NotificationListenerService() {
 
     companion object {
@@ -58,8 +52,6 @@ class MediaListenerService : NotificationListenerService() {
         const val ACT_FWD10 = "com.example.ytlockcontrols.FWD10"
 
         const val SEEK_STEP_MS = 10_000L
-
-        /** Tiempo que se espera antes de retirar los controles si la app de origen desaparece. */
         const val REMOVE_GRACE_MS = 4000L
 
         val YT_PACKAGES = setOf(
@@ -72,7 +64,6 @@ class MediaListenerService : NotificationListenerService() {
         @Volatile
         var instance: MediaListenerService? = null
 
-        // Registro de diagnostico en memoria (se puede ver y copiar desde la app).
         private val logLines = ArrayDeque<String>()
         private val logFmt = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
 
@@ -97,21 +88,18 @@ class MediaListenerService : NotificationListenerService() {
     private var wasPlaying = false
     private var receiverRegistered = false
 
-    // Ultimos datos conocidos: evitan parpadeos cuando la sesion cambia de cancion o se desactiva.
     private var cacheTitle = ""
     private var cacheArtist = ""
     private var cacheKey = ""
-    private var cacheArt: Bitmap? = null      // 128 px, para la notificacion
-    private var cachePanelArt: Bitmap? = null // 360 px, para el panel
+    private var cacheArt: Bitmap? = null
+    private var cachePanelArt: Bitmap? = null
     private var cacheArtSig = ""
     private var cachePkg: String? = null
     private var cacheDuration = 0L
 
-    // Claves de contenido (no de identidad de objeto) para detectar cambios reales por fuente.
     private var lastMdKey = ""
     private var lastNotifKey = ""
 
-    // Notificacion publicada actualmente (se alterna el id al cambiar de cancion).
     private var postedId = 0
     private var postedKey = ""
 
@@ -119,7 +107,6 @@ class MediaListenerService : NotificationListenerService() {
     private var dislikeAction: PlaybackState.CustomAction? = null
     private var customInfo = ""
 
-    /** La LockScreenActivity se suscribe aqui para refrescar su UI. */
     var onChanged: (() -> Unit)? = null
 
     private val removeRunnable = Runnable { clearAll() }
@@ -133,26 +120,26 @@ class MediaListenerService : NotificationListenerService() {
 
     private val callback = object : MediaController.Callback() {
         override fun onPlaybackStateChanged(state: PlaybackState?) {
+            dbg("estado cambio: ${state?.state}")
             refresh(null)
         }
 
         override fun onMetadataChanged(metadata: MediaMetadata?) {
             dbg("metadata cambio: " + (metadata?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: "null"))
+            lastMdKey = ""
             refresh(null)
         }
 
         override fun onSessionDestroyed() {
             dbg("sesion destruida")
+            lastMdKey = ""
             refresh(null)
         }
     }
 
-    // Pantalla encendida/apagada y desbloqueo: decide si hay que mostrar u ocultar la notificacion.
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             dbg("pantalla: " + intent?.action?.substringAfterLast('.'))
-            // Inmediato: la notificacion ya queda publicada al apagar la pantalla,
-            // asi al encender ya esta lista sin esperar nada.
             refresh(null)
             main.postDelayed({ render() }, 400)
             main.postDelayed({ render() }, 1800)
@@ -160,7 +147,6 @@ class MediaListenerService : NotificationListenerService() {
     }
 
     private val component by lazy { ComponentName(this, MediaListenerService::class.java) }
-
     private val prefs by lazy { getSharedPreferences("prefs", Context.MODE_PRIVATE) }
 
     override fun onCreate() {
@@ -176,8 +162,7 @@ class MediaListenerService : NotificationListenerService() {
         manager = m
         try {
             m.addOnActiveSessionsChangedListener(sessionsListener, component, main)
-        } catch (e: SecurityException) {
-            // Sin acceso a notificaciones todavia.
+        } catch (_: SecurityException) {
         }
         if (!receiverRegistered) {
             val f = IntentFilter().apply {
@@ -216,8 +201,6 @@ class MediaListenerService : NotificationListenerService() {
         super.onDestroy()
     }
 
-    // Cuando la app de musica publica o retira su notificacion, reevaluamos usando la notificacion recibida
-    // (activeNotifications puede tardar en reflejarla).
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (isWatched(sbn?.packageName)) {
             dbg("notif de app publicada: " + (sbn?.notification?.extras?.getCharSequence(Notification.EXTRA_TITLE) ?: "?"))
@@ -232,14 +215,11 @@ class MediaListenerService : NotificationListenerService() {
         }
     }
 
-    // ---- API publica usada por la UI ----
-
     fun refreshNow() = refresh(null)
 
     fun handle(action: String) {
         val t = controller?.transportControls
         if (t == null) {
-            // Sin sesion accesible: enviamos la tecla multimedia al sistema.
             val key = when (action) {
                 ACT_PREV -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
                 ACT_NEXT -> KeyEvent.KEYCODE_MEDIA_NEXT
@@ -258,12 +238,14 @@ class MediaListenerService : NotificationListenerService() {
             ACT_BACK10 -> seekTo(positionMs() - SEEK_STEP_MS)
             ACT_FWD10 -> seekTo(positionMs() + SEEK_STEP_MS)
         }
+        main.postDelayed({ refresh(null) }, 350)
     }
 
     fun seekTo(posMs: Long) {
         val t = controller?.transportControls ?: return
         val max = if (cacheDuration > 0) cacheDuration else Long.MAX_VALUE
         t.seekTo(posMs.coerceIn(0L, max))
+        main.postDelayed({ render() }, 250)
     }
 
     fun positionMs(): Long {
@@ -273,7 +255,8 @@ class MediaListenerService : NotificationListenerService() {
         if (isPlayingState(st.state) && st.lastPositionUpdateTime > 0) {
             p += ((SystemClock.elapsedRealtime() - st.lastPositionUpdateTime) * st.playbackSpeed).toLong()
         }
-        return p.coerceAtLeast(0L)
+        val max = if (cacheDuration > 0) cacheDuration else Long.MAX_VALUE
+        return p.coerceIn(0L, max)
     }
 
     fun durationMs(): Long = cacheDuration
@@ -296,12 +279,9 @@ class MediaListenerService : NotificationListenerService() {
 
     fun art(): Bitmap? = cachePanelArt
 
-    /** Programa el panel de prueba para ver si aparece sobre el bloqueo. */
     fun scheduleTestPanel(delayMs: Long) {
         main.postDelayed({ postPanel() }, delayMs)
     }
-
-    // ---- Logica interna ----
 
     private fun isWatched(pkg: String?): Boolean {
         if (pkg == null || pkg == packageName) return false
@@ -324,7 +304,6 @@ class MediaListenerService : NotificationListenerService() {
         am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
     }
 
-    /** Notificaciones multimedia de las apps vigiladas (la recien recibida va primero). */
     private fun mediaNotifs(fresh: StatusBarNotification?): List<Pair<StatusBarNotification, MediaSession.Token>> {
         val all = ArrayList<StatusBarNotification>()
         if (fresh != null) all.add(fresh)
@@ -346,23 +325,26 @@ class MediaListenerService : NotificationListenerService() {
     private fun refresh(list: List<MediaController>?, fresh: StatusBarNotification? = null) {
         val sessions: List<MediaController> = list ?: try {
             manager?.getActiveSessions(component) ?: emptyList()
-        } catch (e: SecurityException) {
+        } catch (_: SecurityException) {
             emptyList()
         }
         val candidates = sessions.filter { isWatched(it.packageName) }
         val notifs = mediaNotifs(fresh)
 
-        // 1) lo que esta sonando; 2) la sesion de la notificacion de la app; 3) cualquier sesion activa.
         var chosen: MediaController? = candidates.firstOrNull { isPlayingState(it.playbackState?.state) }
         if (chosen == null) {
             for ((_, token) in notifs) {
-                chosen = if (controller?.sessionToken == token) controller else try {
+                val matchCandidate = candidates.firstOrNull { it.sessionToken == token }
+                chosen = matchCandidate ?: if (controller?.sessionToken == token) controller else try {
                     MediaController(this, token)
-                } catch (e: Exception) {
+                } catch (_: Exception) {
                     null
                 }
                 if (chosen != null) break
             }
+        }
+        if (chosen == null && controller != null && candidates.any { it.sessionToken == controller?.sessionToken }) {
+            chosen = controller
         }
         if (chosen == null) chosen = candidates.firstOrNull()
 
@@ -372,41 +354,41 @@ class MediaListenerService : NotificationListenerService() {
             controller = chosen
             chosen?.registerCallback(callback, main)
             lastMdKey = ""
+            lastNotifKey = ""
         }
         syncFromNotification(notifs)
         render()
     }
 
-    /**
-     * La notificacion multimedia de la app (titulo, artista, portada) se actualiza siempre al cambiar
-     * de pista. Se usa como fuente principal; solo se aplica cuando su contenido cambia.
-     */
     private fun syncFromNotification(notifs: List<Pair<StatusBarNotification, MediaSession.Token>>) {
         val wanted = controller?.sessionToken
-        for ((sbn, token) in notifs) {
-            if (wanted != null && token != wanted) continue
-            val n = sbn.notification ?: continue
-            val ex = n.extras ?: continue
-            val t = ex.getCharSequence(Notification.EXTRA_TITLE)?.toString()
-            val a = ex.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
-            if (t.isNullOrEmpty()) continue
+        val target = notifs.firstOrNull { (_, token) -> wanted == null || token == wanted }
+            ?: notifs.firstOrNull()
+            ?: return
 
-            val key = "$t|$a|${sbn.postTime}"
-            if (key == lastNotifKey) return
+        val (sbn, _) = target
+        val n = sbn.notification ?: return
+        val ex = n.extras ?: return
+        val t = ex.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
+        val a = ex.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+        if (t.isEmpty()) return
+
+        var icon: Bitmap? = try {
+            n.getLargeIcon()?.loadDrawable(this)?.let { bitmapOf(it) }
+        } catch (_: Exception) {
+            null
+        }
+        if (icon == null) {
+            @Suppress("DEPRECATION")
+            icon = ex.getParcelable(Notification.EXTRA_LARGE_ICON)
+        }
+
+        val sig = icon?.let { artSig(it) } ?: ""
+        val key = "$t|$a|$sig|${sbn.postTime}"
+        if (key != lastNotifKey) {
             lastNotifKey = key
-
-            var icon: Bitmap? = try {
-                n.getLargeIcon()?.loadDrawable(this)?.let { bitmapOf(it) }
-            } catch (e: Exception) {
-                null
-            }
-            if (icon == null) {
-                @Suppress("DEPRECATION")
-                icon = ex.getParcelable(Notification.EXTRA_LARGE_ICON)
-            }
             dbg("aplica notif: $t - $a")
             applyTrack(t, a, icon)
-            return
         }
     }
 
@@ -421,7 +403,6 @@ class MediaListenerService : NotificationListenerService() {
         return bmp
     }
 
-    /** Firma del contenido de una imagen (tamano + 9 pixeles), independiente de la instancia del Bitmap. */
     private fun artSig(b: Bitmap): String {
         val w = b.width
         val h = b.height
@@ -431,24 +412,21 @@ class MediaListenerService : NotificationListenerService() {
                 sb.append(Integer.toHexString(b.getPixel(w * ix / 4, h * iy / 4))).append(',')
             }
             sb.toString()
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             "${w}x$h"
         }
     }
 
     private fun scaled(b: Bitmap, size: Int): Bitmap? = try {
         Bitmap.createScaledBitmap(b, size, size, true)
-    } catch (e: Exception) {
+    } catch (_: Exception) {
         try {
             b.copy(Bitmap.Config.ARGB_8888, false)?.let { Bitmap.createScaledBitmap(it, size, size, true) }
-        } catch (e2: Exception) {
+        } catch (_: Exception) {
             null
         }
     }
 
-    /**
-     * Aplica titulo/artista/portada. Si la pista es otra, NUNCA se conserva la portada ni la duracion anteriores.
-     */
     private fun applyTrack(t: String, a: String, art: Bitmap?) {
         val nk = "$t|$a"
         val changed = nk != cacheKey
@@ -464,11 +442,15 @@ class MediaListenerService : NotificationListenerService() {
         }
         if (art != null) {
             val sig = artSig(art)
-            if (changed || sig != cacheArtSig) {
+            if (changed || sig != cacheArtSig || cacheArt == null) {
                 cacheArtSig = sig
                 cacheArt = scaled(art, 128)
                 cachePanelArt = scaled(art, 360)
             }
+        } else if (changed) {
+            cacheArt = null
+            cachePanelArt = null
+            cacheArtSig = ""
         }
     }
 
@@ -498,9 +480,14 @@ class MediaListenerService : NotificationListenerService() {
         onChanged?.invoke()
     }
 
-    /** Detecta cuales de las acciones personalizadas de la sesion son "me gusta" / "no me gusta". */
     private fun pickCustomActions(st: PlaybackState?) {
-        val list = st?.customActions ?: return
+        val list = st?.customActions
+        if (list.isNullOrEmpty()) {
+            likeAction = null
+            dislikeAction = null
+            customInfo = ""
+            return
+        }
         customInfo = list.joinToString("\n") { "${it.action} | ${it.name}" }
         fun key(a: PlaybackState.CustomAction) = "${a.action} ${a.name}".lowercase()
 
@@ -518,7 +505,6 @@ class MediaListenerService : NotificationListenerService() {
             dislikeAction = dislike
             likeAction = like
         } else if (list.size >= 2) {
-            // Sin pistas en los nombres: asumimos orden "no me gusta" primero, "me gusta" al final.
             dislikeAction = list.first()
             likeAction = list.last()
         } else {
@@ -530,8 +516,6 @@ class MediaListenerService : NotificationListenerService() {
     private fun render() {
         val c = controller
         if (c == null) {
-            // La app de origen ya no esta: retiramos los controles tras un pequeno margen
-            // (evita parpadeos si la sesion solo se esta recreando).
             if (cachePkg != null) {
                 main.removeCallbacks(removeRunnable)
                 main.postDelayed(removeRunnable, REMOVE_GRACE_MS)
@@ -541,28 +525,28 @@ class MediaListenerService : NotificationListenerService() {
         }
         main.removeCallbacks(removeRunnable)
 
-        // Metadatos de la sesion. Solo se aplican si su CONTENIDO cambio desde la ultima lectura
-        // (la instancia de Bitmap cambia en cada lectura, por eso no se compara por identidad).
         val md = c.metadata
         if (md != null) {
-            val t = md.getString(MediaMetadata.METADATA_KEY_TITLE)
-                ?: md.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
+            val t = (md.getString(MediaMetadata.METADATA_KEY_TITLE)
+                ?: md.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE))?.trim()
             if (!t.isNullOrEmpty()) {
-                val a = md.getString(MediaMetadata.METADATA_KEY_ARTIST)
+                val a = (md.getString(MediaMetadata.METADATA_KEY_ARTIST)
                     ?: md.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)
                     ?: md.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
-                    ?: ""
+                    ?: "").trim()
                 val art = md.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
                     ?: md.getBitmap(MediaMetadata.METADATA_KEY_ART)
                     ?: md.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
-                val mdKey = "$t|$a|" + (art?.let { artSig(it) } ?: "")
-                if (mdKey != lastMdKey) {
+                val dur = md.getLong(MediaMetadata.METADATA_KEY_DURATION).coerceAtLeast(0L)
+                val mdKey = "$t|$a|$dur|" + (art?.let { artSig(it) } ?: "")
+                if (mdKey != lastMdKey || "$t|$a" != cacheKey) {
                     lastMdKey = mdKey
-                    dbg("aplica metadata: $t - $a")
+                    dbg("aplica metadata: $t - $a (${dur}ms)")
                     applyTrack(t, a, art)
                 }
-                // La duracion solo vale si la metadata corresponde a la pista mostrada.
-                cacheDuration = if ("$t|$a" == cacheKey) md.getLong(MediaMetadata.METADATA_KEY_DURATION) else 0L
+                if ("$t|$a" == cacheKey && dur > 0L) {
+                    cacheDuration = dur
+                }
             }
         }
         cachePkg = c.packageName
@@ -571,7 +555,6 @@ class MediaListenerService : NotificationListenerService() {
         val playing = isPlaying()
         postControls(c, playing)
 
-        // Panel sobre el bloqueo: solo al empezar a reproducir con el telefono bloqueado.
         if (playing && !wasPlaying && prefs.getBoolean("panel", false)) {
             val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
             if (km.isKeyguardLocked) postPanel()
@@ -579,11 +562,11 @@ class MediaListenerService : NotificationListenerService() {
         wasPlaying = playing
         onChanged?.invoke()
 
-        // Mientras suena y la pantalla esta encendida, releemos cada 2 s: avanza la barra
-        // y se corrige cualquier cambio de pista que el sistema no haya notificado.
         main.removeCallbacks(tickRunnable)
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        if (playing && pm.isInteractive) main.postDelayed(tickRunnable, 2000)
+        if (playing && pm.isInteractive) {
+            main.postDelayed(tickRunnable, 1500)
+        }
     }
 
     private fun bindCustom(
@@ -651,8 +634,6 @@ class MediaListenerService : NotificationListenerService() {
     private fun postControls(c: MediaController, playing: Boolean) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-        // "Bloqueado" incluye pantalla apagada: se publica ANTES de que el usuario encienda
-        // el telefono, asi el control ya esta ahi al despertar (sin retraso).
         val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         val locked = km.isKeyguardLocked || !pm.isInteractive
@@ -678,7 +659,7 @@ class MediaListenerService : NotificationListenerService() {
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setCategory(Notification.CATEGORY_TRANSPORT)
             .setOnlyAlertOnce(true)
-            .setOngoing(true) // Siempre fija: no se pierde al pausar.
+            .setOngoing(true)
             .setShowWhen(false)
 
         if (prefs.getBoolean("mediastyle", false)) {
@@ -715,8 +696,6 @@ class MediaListenerService : NotificationListenerService() {
             )
         }
 
-        // Al cambiar de cancion se publica con OTRO id y se retira el anterior: algunos sistemas
-        // (EMUI) conservan en cache el contenido de una notificacion actualizada en el mismo id.
         var id = if (postedId == 0) NOTIF_CONTROLS else postedId
         if (postedId != 0 && cacheKey != postedKey) {
             id = if (postedId == NOTIF_CONTROLS) NOTIF_ALT else NOTIF_CONTROLS
@@ -729,7 +708,6 @@ class MediaListenerService : NotificationListenerService() {
     }
 
     private fun pending(act: String): PendingIntent {
-        // Intent explicito al receptor (el receptor no declara intent-filter).
         val intent = Intent(this, ActionReceiver::class.java).setAction(act)
         return PendingIntent.getBroadcast(
             this, act.hashCode(), intent,
