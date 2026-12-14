@@ -139,9 +139,11 @@ class MediaListenerService : NotificationListenerService() {
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            dbg("pantalla: " + intent?.action?.substringAfterLast('.'))
+            val act = intent?.action?.substringAfterLast('.') ?: "?"
+            dbg("pantalla: $act")
             refresh(null)
-            main.postDelayed({ render() }, 400)
+            main.postDelayed({ refresh(null) }, 200)
+            main.postDelayed({ render() }, 750)
             main.postDelayed({ render() }, 1800)
         }
     }
@@ -590,8 +592,9 @@ class MediaListenerService : NotificationListenerService() {
         val showLike = prefs.getBoolean("showLike", true)
         val showSlider = showSlider()
 
+        val artistText = cacheArtist.ifEmpty { pkg }
         rv.setTextViewText(R.id.nc_title, title)
-        rv.setTextViewText(R.id.nc_artist, cacheArtist)
+        rv.setTextViewText(R.id.nc_artist, artistText)
 
         val bmp = cacheArt
         if (bmp != null) {
@@ -636,10 +639,13 @@ class MediaListenerService : NotificationListenerService() {
 
         val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        val locked = km.isKeyguardLocked || !pm.isInteractive
+        val kgLocked = try { km.isKeyguardLocked } catch (_: Exception) { false }
+        val interactive = try { pm.isInteractive } catch (_: Exception) { true }
+        val locked = kgLocked || !interactive
         val showAlways = prefs.getBoolean("showUnlocked", false)
         if (!locked && !showAlways) {
             if (postedId != 0) {
+                dbg("oculta notif (desbloqueado)")
                 nm.cancel(NOTIF_CONTROLS)
                 nm.cancel(NOTIF_ALT)
                 postedId = 0
@@ -649,13 +655,22 @@ class MediaListenerService : NotificationListenerService() {
             return
         }
 
-        val title = cacheTitle.ifEmpty { "Reproduciendo" }
         val pkg = c.packageName
+        val title = cacheTitle.ifEmpty {
+            c.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)
+                ?: c.metadata?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
+                ?: "Reproduciendo"
+        }
+        val artist = cacheArtist.ifEmpty {
+            c.metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST)
+                ?: c.metadata?.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)
+                ?: pkg
+        }
 
         val builder = Notification.Builder(this, CHANNEL_CONTROLS)
             .setSmallIcon(R.drawable.ic_stat)
             .setContentTitle(title)
-            .setContentText(cacheArtist)
+            .setContentText(artist)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setCategory(Notification.CATEGORY_TRANSPORT)
             .setOnlyAlertOnce(true)
@@ -701,7 +716,12 @@ class MediaListenerService : NotificationListenerService() {
             id = if (postedId == NOTIF_CONTROLS) NOTIF_ALT else NOTIF_CONTROLS
             dbg("repost con id nuevo ($id): $cacheTitle")
         }
-        nm.notify(id, builder.build())
+        try {
+            nm.notify(id, builder.build())
+            dbg("notif publicada id=$id locked=$kgLocked inter=$interactive playing=$playing title=$title")
+        } catch (e: Exception) {
+            dbg("error notify: ${e.message}")
+        }
         if (postedId != 0 && postedId != id) nm.cancel(postedId)
         postedId = id
         postedKey = cacheKey
