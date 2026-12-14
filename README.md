@@ -38,3 +38,12 @@ Activa "Panel sobre pantalla bloqueada", concede el permiso de pantalla completa
 - Barra de progreso en la notificacion y botones de adelantar / retroceder 10 s al expandirla.
 - El panel sobre el bloqueo incluye un slider real para buscar en la cancion.
 - Icono propio: reemplaza `app/src/main/res/drawable-nodpi/icoyt.png` por tu `icoyt.png` (recomendado 512x512).
+
+## Version 3: novedades
+
+- Menu con interruptores: slider / barra de progreso, botones de me gusta y no me gusta.
+- Selector de vista: "Regular" (notificacion compacta) y "Dinamica" (portada grande, fondo con el color
+  predominante de la portada y controles abajo). En la vista dinamica la notificacion tambien se pinta con
+  ese color y, al tocarla, abre el panel a pantalla completa sobre el bloqueo.
+- Correccion: el titulo y la portada se actualizan al cambiar de cancion (se aceptan metadatos DISPLAY_* y
+  se relee la sesion cada 2 s mientras suena con la pantalla encendida).

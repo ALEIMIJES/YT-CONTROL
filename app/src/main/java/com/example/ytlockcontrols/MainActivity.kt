@@ -12,6 +12,8 @@ import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.view.View
 import android.widget.Button
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
@@ -68,11 +70,36 @@ class MainActivity : Activity() {
             status.postDelayed({ updateStatus() }, 1500)
         })
 
-        col.addView(switch("Controlar cualquier app de musica (no solo YT Music)", "any"))
-        col.addView(switch("Panel sobre pantalla bloqueada (experimental)", "panel"))
-        col.addView(switch("Usar estilo multimedia del sistema (botones solo al expandir)", "mediastyle"))
-        col.addView(switch("Mostrar tambien con el telefono desbloqueado (barra de notificaciones)", "showUnlocked"))
+        col.addView(section("Vista"))
+        val group = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
+        val rReg = RadioButton(this).apply {
+            id = View.generateViewId()
+            text = "Regular: notificacion compacta en el bloqueo"
+        }
+        val rDyn = RadioButton(this).apply {
+            id = View.generateViewId()
+            text = "Dinamica: portada grande y colores de la cancion (toca la notificacion para abrirla)"
+        }
+        group.addView(rReg)
+        group.addView(rDyn)
+        if (prefs.getString("view", "regular") == "dynamic") rDyn.isChecked = true else rReg.isChecked = true
+        group.setOnCheckedChangeListener { _, checkedId ->
+            prefs.edit().putString("view", if (checkedId == rDyn.id) "dynamic" else "regular").apply()
+            MediaListenerService.instance?.refreshNow()
+        }
+        col.addView(group)
 
+        col.addView(section("Controles"))
+        col.addView(switch("Mostrar slider / barra de progreso y saltos de 10 s", "showSlider", true))
+        col.addView(switch("Mostrar botones de me gusta y no me gusta", "showLike", true))
+
+        col.addView(section("Comportamiento"))
+        col.addView(switch("Controlar cualquier app de musica (no solo YouTube)", "any", false))
+        col.addView(switch("Mostrar tambien con el telefono desbloqueado", "showUnlocked", false))
+        col.addView(switch("Abrir el panel automaticamente al reproducir con el telefono bloqueado (experimental)", "panel", false))
+        col.addView(switch("Usar estilo multimedia del sistema (botones solo al expandir)", "mediastyle", false))
+
+        col.addView(section("Pruebas"))
         col.addView(button("Permiso de pantalla completa (Android 14)") {
             if (Build.VERSION.SDK_INT >= 34) {
                 startActivity(
@@ -132,15 +159,22 @@ class MainActivity : Activity() {
             setOnClickListener { onClick() }
         }
 
-    private fun switch(label: String, key: String): Switch =
+    private fun switch(label: String, key: String, def: Boolean): Switch =
         Switch(this).apply {
             text = label
-            isChecked = prefs.getBoolean(key, false)
+            isChecked = prefs.getBoolean(key, def)
             setPadding(0, dp(12), 0, dp(12))
             setOnCheckedChangeListener { _, checked ->
                 prefs.edit().putBoolean(key, checked).apply()
                 MediaListenerService.instance?.refreshNow()
             }
+        }
+
+    private fun section(label: String): TextView =
+        TextView(this).apply {
+            text = label
+            textSize = 17f
+            setPadding(0, dp(20), 0, dp(4))
         }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
