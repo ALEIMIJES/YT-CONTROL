@@ -47,3 +47,10 @@ Activa "Panel sobre pantalla bloqueada", concede el permiso de pantalla completa
   ese color y, al tocarla, abre el panel a pantalla completa sobre el bloqueo.
 - Correccion: el titulo y la portada se actualizan al cambiar de cancion (se aceptan metadatos DISPLAY_* y
   se relee la sesion cada 2 s mientras suena con la pantalla encendida).
+
+## Version 4: novedades
+
+- Vista dinamica con estilo iOS: reloj y fecha, portada grande, fondo difuminado con los colores de la portada y
+  tarjeta translucida con titulo, barra de progreso (tiempo transcurrido y restante) y controles.
+- Titulo, artista y portada tambien se toman de la notificacion multimedia de la app (YouTube Music), que se
+  actualiza siempre al cambiar de pista; la lectura se repite cada 2 s mientras suena con la pantalla encendida.

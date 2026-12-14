@@ -11,7 +11,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.Icon
 import android.media.AudioManager
 import android.media.MediaMetadata
@@ -87,6 +90,11 @@ class MediaListenerService : NotificationListenerService() {
     private var cacheDuration = 0L
     private var cacheColor = DEFAULT_COLOR
 
+    // Claves para saber si la sesion o la notificacion de la app han cambiado desde la ultima lectura.
+    private var lastMdKey = ""
+    private var lastMdArt: Bitmap? = null
+    private var lastNotifKey = ""
+
     private var likeAction: PlaybackState.CustomAction? = null
     private var dislikeAction: PlaybackState.CustomAction? = null
     private var customInfo = ""
@@ -95,7 +103,7 @@ class MediaListenerService : NotificationListenerService() {
     var onChanged: (() -> Unit)? = null
 
     private val removeRunnable = Runnable { clearAll() }
-    private val tickRunnable = Runnable { render() }
+    private val tickRunnable = Runnable { refresh(null) }
 
     private val sessionsListener =
         MediaSessionManager.OnActiveSessionsChangedListener { list -> refresh(list) }
@@ -316,17 +324,76 @@ class MediaListenerService : NotificationListenerService() {
         }
 
         val candidates = sessions.filter { isWatched(it.packageName) }
-        var chosen: MediaController? =
+        // 1) lo que esta sonando; 2) la sesion de la notificacion multimedia de la app
+        // (es la que ella misma muestra); 3) cualquier sesion activa.
+        val chosen: MediaController? =
             candidates.firstOrNull { isPlayingState(it.playbackState?.state) }
+                ?: controllerFromNotifications()
                 ?: candidates.firstOrNull()
-        if (chosen == null) chosen = controllerFromNotifications()
 
         if (chosen?.sessionToken != controller?.sessionToken) {
             controller?.unregisterCallback(callback)
             controller = chosen
             chosen?.registerCallback(callback, main)
+            lastMdKey = ""
         }
+        syncFromNotification()
         render()
+    }
+
+    /**
+     * La notificacion multimedia de la app (titulo, artista, portada) se actualiza siempre al cambiar
+     * de pista, aunque la sesion tarde o falle en avisar. La usamos como segunda fuente.
+     */
+    private fun syncFromNotification() {
+        val notifs: Array<StatusBarNotification>? = try {
+            activeNotifications
+        } catch (e: Exception) {
+            null
+        }
+        if (notifs == null) return
+        val wantedToken = controller?.sessionToken
+        for (sbn in notifs) {
+            if (!isWatched(sbn.packageName)) continue
+            val n = sbn.notification ?: continue
+            val ex = n.extras ?: continue
+            @Suppress("DEPRECATION")
+            val token = ex.getParcelable<MediaSession.Token>(Notification.EXTRA_MEDIA_SESSION) ?: continue
+            if (wantedToken != null && token != wantedToken) continue
+
+            val t = ex.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+            val a = ex.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
+            if (t.isNullOrEmpty()) continue
+
+            val key = "$t|$a|${sbn.postTime}"
+            if (key == lastNotifKey) return
+            lastNotifKey = key
+
+            val trackChanged = t != cacheTitle || a != cacheArtist
+            val icon: Bitmap? = try {
+                n.getLargeIcon()?.loadDrawable(this)?.let { bitmapOf(it) }
+            } catch (e: Exception) {
+                null
+            }
+            cacheTitle = t
+            cacheArtist = a
+            if (icon != null || trackChanged) {
+                cacheArt = icon
+                cacheColor = computeColor(icon)
+            }
+            return
+        }
+    }
+
+    private fun bitmapOf(d: Drawable): Bitmap? {
+        if (d is BitmapDrawable && d.bitmap != null) return d.bitmap
+        val w = d.intrinsicWidth.coerceAtLeast(1)
+        val h = d.intrinsicHeight.coerceAtLeast(1)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        d.setBounds(0, 0, w, h)
+        d.draw(canvas)
+        return bmp
     }
 
     private fun clearAll() {
@@ -340,6 +407,9 @@ class MediaListenerService : NotificationListenerService() {
         cachePkg = null
         cacheDuration = 0L
         cacheColor = DEFAULT_COLOR
+        lastMdKey = ""
+        lastMdArt = null
+        lastNotifKey = ""
         likeAction = null
         dislikeAction = null
         customInfo = ""
@@ -436,7 +506,8 @@ class MediaListenerService : NotificationListenerService() {
         }
         main.removeCallbacks(removeRunnable)
 
-        // Leemos los metadatos aceptando tambien los campos "DISPLAY_*" (algunas pistas solo traen esos).
+        // Metadatos de la sesion (aceptando tambien los campos "DISPLAY_*"). Solo mandan si cambiaron
+        // desde la ultima lectura: asi un metadato viejo no pisa datos mas recientes de la notificacion.
         val md = c.metadata
         if (md != null) {
             val t = md.getString(MediaMetadata.METADATA_KEY_TITLE)
@@ -449,17 +520,22 @@ class MediaListenerService : NotificationListenerService() {
                 val art = md.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
                     ?: md.getBitmap(MediaMetadata.METADATA_KEY_ART)
                     ?: md.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
-                val trackChanged = t != cacheTitle || a != cacheArtist
-                cacheTitle = t
-                cacheArtist = a
-                cacheDuration = md.getLong(MediaMetadata.METADATA_KEY_DURATION)
-                // Si cambio la cancion, jamas conservamos la portada anterior.
-                if (art != null || trackChanged) {
-                    if (art !== cacheArt) {
-                        cacheArt = art
-                        cacheColor = computeColor(art)
+                val key = "$t|$a"
+                if (key != lastMdKey || art !== lastMdArt) {
+                    val trackChanged = t != cacheTitle || a != cacheArtist
+                    lastMdKey = key
+                    lastMdArt = art
+                    cacheTitle = t
+                    cacheArtist = a
+                    // Si cambio la cancion, jamas conservamos la portada anterior.
+                    if (art != null || trackChanged) {
+                        if (art !== cacheArt) {
+                            cacheArt = art
+                            cacheColor = computeColor(art)
+                        }
                     }
                 }
+                cacheDuration = md.getLong(MediaMetadata.METADATA_KEY_DURATION)
             }
         }
         cachePkg = c.packageName
