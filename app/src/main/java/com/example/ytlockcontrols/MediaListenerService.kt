@@ -53,6 +53,7 @@ class MediaListenerService : NotificationListenerService() {
 
         const val SEEK_STEP_MS = 10_000L
         const val REMOVE_GRACE_MS = 4000L
+        const val POLL_INTERVAL_MS = 1000L
 
         val YT_PACKAGES = setOf(
             "com.google.android.apps.youtube.music",
@@ -110,7 +111,14 @@ class MediaListenerService : NotificationListenerService() {
     var onChanged: (() -> Unit)? = null
 
     private val removeRunnable = Runnable { clearAll() }
-    private val tickRunnable = Runnable { refresh(null) }
+    private val pollRunnable = object : Runnable {
+        override fun run() {
+            if (instance != null) {
+                pollCurrentPlayback()
+            }
+            main.postDelayed(this, POLL_INTERVAL_MS)
+        }
+    }
 
     private val sessionsListener =
         MediaSessionManager.OnActiveSessionsChangedListener { list ->
@@ -176,6 +184,8 @@ class MediaListenerService : NotificationListenerService() {
             receiverRegistered = true
         }
         refresh(null)
+        main.removeCallbacks(pollRunnable)
+        main.postDelayed(pollRunnable, POLL_INTERVAL_MS)
     }
 
     override fun onListenerDisconnected() {
@@ -192,13 +202,14 @@ class MediaListenerService : NotificationListenerService() {
             receiverRegistered = false
         }
         main.removeCallbacks(removeRunnable)
-        main.removeCallbacks(tickRunnable)
+        main.removeCallbacks(pollRunnable)
         controller?.unregisterCallback(callback)
         controller = null
         instance = null
     }
 
     override fun onDestroy() {
+        main.removeCallbacks(pollRunnable)
         instance = null
         super.onDestroy()
     }
@@ -217,7 +228,61 @@ class MediaListenerService : NotificationListenerService() {
         }
     }
 
-    fun refreshNow() = refresh(null)
+    private fun pollCurrentPlayback() {
+        val sessions: List<MediaController> = try {
+            manager?.getActiveSessions(component) ?: emptyList()
+        } catch (_: SecurityException) {
+            emptyList()
+        }
+        val candidates = sessions.filter { isWatched(it.packageName) }
+        val activePlaying = candidates.firstOrNull { isPlayingState(it.playbackState?.state) }
+        val targetController = activePlaying ?: candidates.firstOrNull() ?: controller
+
+        if (targetController != null && targetController.sessionToken != controller?.sessionToken) {
+            dbg("poll: nuevo controlador ${targetController.packageName}")
+            controller?.unregisterCallback(callback)
+            controller = targetController
+            targetController.registerCallback(callback, main)
+            lastMdKey = ""
+            lastNotifKey = ""
+        }
+
+        val md = controller?.metadata
+        if (md != null) {
+            val t = (md.getString(MediaMetadata.METADATA_KEY_TITLE)
+                ?: md.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE))?.trim()
+            val a = (md.getString(MediaMetadata.METADATA_KEY_ARTIST)
+                ?: md.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)
+                ?: md.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
+                ?: "").trim()
+            val art = md.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+                ?: md.getBitmap(MediaMetadata.METADATA_KEY_ART)
+                ?: md.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+            val dur = md.getLong(MediaMetadata.METADATA_KEY_DURATION).coerceAtLeast(0L)
+            if (!t.isNullOrEmpty()) {
+                val mdKey = "$t|$a|$dur|" + (art?.let { artSig(it) } ?: "")
+                if (mdKey != lastMdKey || t != cacheTitle || a != cacheArtist) {
+                    lastMdKey = mdKey
+                    dbg("poll importa metadata: $t - $a (${dur}ms)")
+                    applyTrack(t, a, art)
+                }
+                if (dur > 0L) {
+                    cacheDuration = dur
+                }
+            }
+        }
+
+        val notifs = mediaNotifs(null)
+        if (notifs.isNotEmpty()) {
+            syncFromNotification(notifs)
+        }
+
+        if (controller != null || notifs.isNotEmpty() || cachePkg != null) {
+            render()
+        }
+    }
+
+    fun refreshNow() = pollCurrentPlayback()
 
     fun handle(action: String) {
         val t = controller?.transportControls
@@ -431,7 +496,7 @@ class MediaListenerService : NotificationListenerService() {
 
     private fun applyTrack(t: String, a: String, art: Bitmap?) {
         val nk = "$t|$a"
-        val changed = nk != cacheKey
+        val changed = nk != cacheKey || t != cacheTitle || a != cacheArtist
         if (changed) {
             dbg("pista nueva: $nk")
             cacheKey = nk
@@ -461,7 +526,6 @@ class MediaListenerService : NotificationListenerService() {
         nm.cancel(NOTIF_CONTROLS)
         nm.cancel(NOTIF_ALT)
         nm.cancel(NOTIF_PANEL)
-        main.removeCallbacks(tickRunnable)
         cacheTitle = ""
         cacheArtist = ""
         cacheKey = ""
@@ -564,11 +628,8 @@ class MediaListenerService : NotificationListenerService() {
         wasPlaying = playing
         onChanged?.invoke()
 
-        main.removeCallbacks(tickRunnable)
-        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        if (playing && pm.isInteractive) {
-            main.postDelayed(tickRunnable, 1500)
-        }
+        main.removeCallbacks(pollRunnable)
+        main.postDelayed(pollRunnable, POLL_INTERVAL_MS)
     }
 
     private fun bindCustom(
@@ -651,8 +712,7 @@ class MediaListenerService : NotificationListenerService() {
                 postedId = 0
                 postedKey = ""
             }
-            main.removeCallbacks(tickRunnable)
-            return
+                return
         }
 
         val pkg = c.packageName
